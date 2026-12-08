@@ -4,7 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_TIMEOUT_MS = 25000;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
 const MAX_IMAGE_REDIRECTS = 3;

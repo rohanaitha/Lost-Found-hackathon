@@ -1,8 +1,8 @@
+import "./config/env.js";
 import express, { json } from "express";
-import dotenv from "dotenv";
 import UserRoute from "./routes/UserRoute.js";
 import { initFirebaseAdmin } from "./config/firebase.js";
-import mongoose from "mongoose";
+import { connectMongoWithRetry } from "./config/mongo.js";
 import cors from "cors";
 import { createServer } from "http"; // for socket.io
 import { Server } from "socket.io"; // socket.io server
@@ -11,7 +11,6 @@ import {
   setSocketServer,
 } from "./services/socketService.js";
 
-dotenv.config();
 console.log("Cloudinary check:", Boolean(process.env.CLOUD_NAME));
 const firebaseInit = initFirebaseAdmin();
 console.log(
@@ -50,16 +49,8 @@ const io = new Server(server, {
 setSocketServer(io);
 attachSocketHandlers(io);
 
-// MongoDB connection
-const URI = process.env.MONGO_URI;
-mongoose
-  .connect(URI)
-  .then(() => {
-    console.log("mongo connection success");
-  })
-  .catch((err) => {
-    console.error("MongoDB connection error:", err.message);
-  });
+// MongoDB connection (non-blocking bounded retry so Express remains available)
+connectMongoWithRetry();
 
 // Add Socket.IO route to verify it's working
 app.get("/socket.io/", (req, res) => {

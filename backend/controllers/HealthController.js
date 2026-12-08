@@ -1,5 +1,5 @@
-import mongoose from "mongoose";
 import { checkFirestoreHealth } from "../config/firestore.js";
+import { getMongoStatus } from "../config/mongo.js";
 
 const MONGO_STATES = {
   0: "disconnected",
@@ -14,8 +14,9 @@ const MONGO_STATES = {
  */
 export const getHealth = async (req, res) => {
   try {
-    const mongoReadyState = mongoose.connection.readyState;
-    const mongoConnected = mongoReadyState === 1;
+    const mongoStatus = getMongoStatus();
+    const mongoReadyState = mongoStatus.readyState;
+    const mongoConnected = mongoStatus.connected;
     const firestore = await checkFirestoreHealth();
 
     const config = {
@@ -37,6 +38,10 @@ export const getHealth = async (req, res) => {
         mongodb: {
           connected: mongoConnected,
           state: MONGO_STATES[mongoReadyState] || "unknown",
+          attempts: mongoStatus.attempts,
+          retrying: mongoStatus.retrying,
+          ...(mongoStatus.errorCode ? { errorCode: mongoStatus.errorCode } : {}),
+          ...(mongoStatus.error ? { error: mongoStatus.error } : {}),
         },
         firestore,
         cloudinary: {

@@ -57,7 +57,17 @@ export async function checkFirestoreHealth() {
 
   try {
     const db = getFirestore();
-    await db.collection(FIRESTORE_COLLECTIONS.AI_ANALYSES).limit(1).get();
+    const timeoutMs = 4000;
+    await Promise.race([
+      db.collection(FIRESTORE_COLLECTIONS.AI_ANALYSES).limit(1).get(),
+      new Promise((_, reject) => {
+        const t = setTimeout(
+          () => reject(new Error("Firestore health check timed out")),
+          timeoutMs
+        );
+        if (typeof t.unref === "function") t.unref();
+      }),
+    ]);
     return {
       configured: true,
       reachable: true,
