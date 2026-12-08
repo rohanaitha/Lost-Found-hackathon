@@ -1,16 +1,15 @@
 // Central backend URL configuration.
-// Configure VITE_BACKEND_URL in Vercel (temporary backend) or when moving to Railway.
+// Use VITE_BACKEND_URL if provided, otherwise fall back to the Railway
+// production URL in PROD and localhost during development.
+const DEFAULT_PROD_BACKEND_URL =
+  "https://lost-found-hackathon-production.up.railway.app";
+
 const configuredUrl = (import.meta.env.VITE_BACKEND_URL || "")
   .trim()
   .replace(/\/+$/, "");
 
-if (!configuredUrl && import.meta.env.PROD) {
-  console.warn(
-    "VITE_BACKEND_URL is not configured; set it in your frontend deployment environment variables."
-  );
-}
-
 const BACKEND_URL =
-  configuredUrl || (import.meta.env.PROD ? "" : "http://localhost:5000");
+  configuredUrl ||
+  (import.meta.env.PROD ? DEFAULT_PROD_BACKEND_URL : "http://localhost:5000");
 
 export default BACKEND_URL;
