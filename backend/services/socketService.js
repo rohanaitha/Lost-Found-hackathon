@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+import Chat from "../model/Chat.js";
 import { verifyAuthToken } from "../middleware/AuthMiddleware.js";
 
 let ioInstance = null;
@@ -30,6 +32,33 @@ function extractSocketToken(socket) {
 }
 
 /**
+ * Verifies against MongoDB that the authenticated user is a member of the
+ * requested Chat document. Safely rejects invalid ObjectIds without throwing.
+ */
+export async function verifyChatMembership(roomId, userId, ChatModel = Chat) {
+  const cleanRoom = typeof roomId === "string" ? roomId.trim() : "";
+  const cleanUser = typeof userId === "string" ? userId.trim() : String(userId || "");
+
+  if (
+    !mongoose.Types.ObjectId.isValid(cleanRoom) ||
+    !mongoose.Types.ObjectId.isValid(cleanUser)
+  ) {
+    return false;
+  }
+
+  try {
+    const found = await ChatModel.exists({
+      _id: cleanRoom,
+      members: cleanUser,
+    });
+    return Boolean(found);
+  } catch (err) {
+    console.error("Chat membership check failed:", err.message);
+    return false;
+  }
+}
+
+/**
  * Socket.IO connection authentication middleware.
  * Validates the JWT using the exact same JWT_SECRET & payload rules as
  * Express authMiddleware and binds socket.userId from the verified token.
@@ -46,11 +75,22 @@ export function authenticateSocketMiddleware(socket, next) {
   }
 }
 
+function sendAck(ack, payload) {
+  if (typeof ack === "function") {
+    ack(payload);
+  }
+}
+
 /**
- * Registers Socket.IO connection, private notification room, and legacy chat
- * room handlers on an authenticated Socket.IO server.
+ * Registers Socket.IO connection, private notification room, and authorized
+ * chat room handlers on an authenticated Socket.IO server.
  */
-export function attachSocketHandlers(io) {
+export function attachSocketHandlers(io, options = {}) {
+  const verifyMembership =
+    typeof options.verifyChatMembership === "function"
+      ? options.verifyChatMembership
+      : verifyChatMembership;
+
   io.use(authenticateSocketMiddleware);
 
   io.on("connection", (socket) => {
@@ -62,30 +102,56 @@ export function attachSocketHandlers(io) {
       socket.join(getUserRoom(authenticatedUserId));
     }
 
-    // Legacy chat room join (reject reserved user: notification rooms)
-    socket.on("joinRoom", (roomId, ack) => {
-      if (
-        typeof roomId !== "string" ||
-        !roomId.trim() ||
-        roomId.trim().startsWith("user:")
-      ) {
-        if (typeof ack === "function") {
-          ack({ ok: false, error: "Invalid or reserved room id" });
+    // Chat room join: requires valid roomId, non-reserved namespace, and Chat.members membership
+    socket.on("joinRoom", async (roomId, ack) => {
+      try {
+        if (
+          typeof roomId !== "string" ||
+          !roomId.trim() ||
+          roomId.trim().startsWith("user:")
+        ) {
+          sendAck(ack, {
+            ok: false,
+            code: "INVALID_ROOM",
+            error: "Invalid or reserved room id",
+          });
+          return;
         }
-        return;
-      }
-      const cleanRoom = roomId.trim();
-      socket.join(cleanRoom);
-      console.log(`User ${socket.id} joined room: ${cleanRoom}`);
-      if (typeof ack === "function") {
-        ack({ ok: true, room: cleanRoom });
+
+        const cleanRoom = roomId.trim();
+        const isMember = await verifyMembership(cleanRoom, authenticatedUserId);
+
+        if (!isMember) {
+          const errPayload = {
+            code: "FORBIDDEN_ROOM",
+            message: "You are not a member of this chat room",
+          };
+          socket.emit("socketError", errPayload);
+          sendAck(ack, {
+            ok: false,
+            code: "FORBIDDEN_ROOM",
+            error: errPayload.message,
+          });
+          return;
+        }
+
+        socket.join(cleanRoom);
+        console.log(`User ${socket.id} joined room: ${cleanRoom}`);
+        sendAck(ack, { ok: true, room: cleanRoom });
+      } catch (err) {
+        console.error("joinRoom error:", err.message);
+        sendAck(ack, {
+          ok: false,
+          code: "JOIN_ROOM_FAILED",
+          error: "Failed to join chat room",
+        });
       }
     });
 
     // User-scoped notification room: strictly derive userId from verified JWT
     socket.on("joinUserRoom", (requestedUserId, ack) => {
       if (!authenticatedUserId) {
-        if (typeof ack === "function") ack({ ok: false, error: "Unauthorized" });
+        sendAck(ack, { ok: false, error: "Unauthorized" });
         return;
       }
 
@@ -102,9 +168,7 @@ export function attachSocketHandlers(io) {
           message: "Cannot join another user's private notification room",
         };
         socket.emit("socketError", errPayload);
-        if (typeof ack === "function") {
-          ack({ ok: false, ...errPayload });
-        }
+        sendAck(ack, { ok: false, ...errPayload });
         return;
       }
 
@@ -117,20 +181,82 @@ export function attachSocketHandlers(io) {
       }
     });
 
-    // Legacy chat message broadcast
-    socket.on("sendMessage", ({ roomId, message } = {}) => {
-      if (
-        typeof roomId !== "string" ||
-        !roomId.trim() ||
-        roomId.trim().startsWith("user:")
-      ) {
-        return;
+    // Chat message broadcast: verify room, message payload, and Chat.members membership
+    socket.on("sendMessage", async (payload, ack) => {
+      try {
+        const roomId = payload?.roomId;
+        const message = payload?.message;
+
+        if (
+          typeof roomId !== "string" ||
+          !roomId.trim() ||
+          roomId.trim().startsWith("user:")
+        ) {
+          sendAck(ack, {
+            ok: false,
+            code: "INVALID_ROOM",
+            error: "Invalid or reserved room id",
+          });
+          return;
+        }
+
+        if (
+          !message ||
+          typeof message !== "object" ||
+          Array.isArray(message) ||
+          typeof message.text !== "string" ||
+          !message.text.trim() ||
+          message.text.trim().length > 4000
+        ) {
+          sendAck(ack, {
+            ok: false,
+            code: "INVALID_MESSAGE",
+            error: "Message must include non-empty text",
+          });
+          return;
+        }
+
+        const cleanRoom = roomId.trim();
+        const isMember = await verifyMembership(cleanRoom, authenticatedUserId);
+
+        if (!isMember) {
+          const errPayload = {
+            code: "FORBIDDEN_ROOM",
+            message: "You are not authorized to send messages to this chat room",
+          };
+          socket.emit("socketError", errPayload);
+          sendAck(ack, {
+            ok: false,
+            code: "FORBIDDEN_ROOM",
+            error: errPayload.message,
+          });
+          return;
+        }
+
+        const outboundMessage = {
+          ...message,
+          sender: authenticatedUserId,
+          text: message.text.trim(),
+          createdAt: message.createdAt || new Date().toISOString(),
+        };
+
+        socket.to(cleanRoom).emit("receiveMessage", outboundMessage);
+        console.log(
+          `Message broadcast to room ${cleanRoom}: ${JSON.stringify(outboundMessage)}`
+        );
+        sendAck(ack, {
+          ok: true,
+          room: cleanRoom,
+          message: outboundMessage,
+        });
+      } catch (err) {
+        console.error("sendMessage error:", err.message);
+        sendAck(ack, {
+          ok: false,
+          code: "SEND_MESSAGE_FAILED",
+          error: "Failed to send message",
+        });
       }
-      const cleanRoom = roomId.trim();
-      socket.to(cleanRoom).emit("receiveMessage", message);
-      console.log(
-        `Message broadcast to room ${cleanRoom}: ${JSON.stringify(message)}`
-      );
     });
 
     socket.on("disconnect", () => {
