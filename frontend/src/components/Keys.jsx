@@ -1,3 +1,5 @@
+import React from "react";
+
 export default function Keys(){
         return (
           // <div className="flex items-center justify-center min-h-screen bg-[url('https://i.pinimg.com/1200x/aa/70/bd/aa70bddf588809111aecfa14d3720863.jpg')] bg-cover bg-center">

@@ -1,3 +1,5 @@
+import React from "react";
+
 export default function DynamicFields({ post }) {
   const baseCard =
     "p-6 rounded-2xl shadow-2xl text-white w-full max-w-md bg-white/10 backdrop-blur-lg border border-white/20 transition hover:shadow-[0_0_30px_rgba(255,255,255,0.2)] flex flex-col items-center";
