@@ -403,11 +403,13 @@ test("connectMongoWithRetry fails fast on AUTH_FAILED and ensureMongoConnected d
 
   // Fail fast with 503 when disconnected (avoids 10s Mongoose buffering timeout)
   _resetMongoStatusForTests();
-  let healthNext = false;
-  await mw({ method: "GET", path: "/health" }, {}, () => {
-    healthNext = true;
-  });
-  assert.equal(healthNext, true);
+  for (const skipPath of ["/", "/health", "/health/config"]) {
+    let skippedNext = false;
+    await mw({ method: "GET", path: skipPath }, {}, () => {
+      skippedNext = true;
+    });
+    assert.equal(skippedNext, true, `Expected ${skipPath} to bypass DB gate`);
+  }
 
   const failMw = createMongoReadyMiddleware({
     getReadyState: () => 0,

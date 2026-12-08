@@ -215,7 +215,9 @@ export function createMongoReadyMiddleware({
   return async (req, res, next) => {
     if (
       req.method === "OPTIONS" ||
+      req.path === "/" ||
       req.path === "/health" ||
+      req.path === "/health/config" ||
       req.path === "/socket.io" ||
       req.path === "/socket.io/"
     ) {

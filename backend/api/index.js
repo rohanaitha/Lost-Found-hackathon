@@ -11,12 +11,21 @@ import {
 
 const app = express();
 
+app.set("trust proxy", 1);
 app.use(cors(createCorsOptions()));
-
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 initFirebaseAdmin();
-ensureMongoConnected();
+ensureMongoConnected({ maxRetries: 1, baseDelayMs: 500 });
+
+app.get("/", (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    service: "lost-found-backend",
+    health: "/health",
+  });
+});
 
 app.use(createMongoReadyMiddleware({ reconnectOnRequest: true }));
 app.use("/", UserRoute);
