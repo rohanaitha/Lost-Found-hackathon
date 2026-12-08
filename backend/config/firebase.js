@@ -4,8 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BACKEND_ROOT = path.resolve(__dirname, "..");
+const currentDir = import.meta.url
+  ? path.dirname(fileURLToPath(import.meta.url))
+  : typeof __dirname === "string"
+    ? __dirname
+    : process.cwd();
+const BACKEND_ROOT = path.resolve(currentDir, "..");
 
 let initialized = false;
 let firestoreInstance = null;

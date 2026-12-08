@@ -433,3 +433,28 @@ test("connectMongoWithRetry fails fast on AUTH_FAILED and ensureMongoConnected d
 
   _resetMongoStatusForTests();
 });
+
+test("env.js and firebase.js do not throw ERR_INVALID_ARG_TYPE when import.meta.url is undefined in CJS bundles", () => {
+  for (const relPath of ["config/env.js", "config/firebase.js"]) {
+    const src = fs.readFileSync(path.resolve(BACKEND_ROOT, relPath), "utf8");
+    const cjsSimulated = src
+      .replace(/^\s*import\s+[\s\S]*?;\s*$/gm, "")
+      .replace(/\bexport\s+/g, "")
+      .replace(/\bimport\.meta\.url\b/g, "undefined");
+
+    const script = `
+      const path = require("node:path");
+      const fs = require("node:fs");
+      const { fileURLToPath } = require("node:url");
+      const dotenv = { config: () => ({}) };
+      const initializeApp = () => ({}), getApps = () => [], getApp = () => ({}), cert = () => ({}), getAdminFirestore = () => ({});
+      ${cjsSimulated}
+      console.log("CJS_OK:" + BACKEND_ROOT);
+    `;
+    const out = execFileSync(process.execPath, ["-e", script], {
+      cwd: BACKEND_ROOT,
+      encoding: "utf8",
+    });
+    assert.ok(out.includes("CJS_OK:"), `Expected CJS simulation to succeed for ${relPath}`);
+  }
+});
