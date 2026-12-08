@@ -7,6 +7,7 @@ import {
   ensureMongoConnected,
 } from "./config/mongo.js";
 import cors from "cors";
+import { createCorsOptions } from "./config/cors.js";
 import { createServer } from "http"; // for socket.io
 import { Server } from "socket.io"; // socket.io server
 import {
@@ -24,15 +25,7 @@ console.log(
 const app = express();
 
 // CORS configuration
-const corsOptions = {
-  origin: [
-    "http://localhost:5173",
-    "http://localhost:5174",
-    "https://lost-found-hnh6kt1g5-rohanaithas-projects.vercel.app",
-    "https://lost-found-one-omega.vercel.app",
-  ],
-  credentials: true,
-};
+const corsOptions = createCorsOptions();
 
 app.use(cors(corsOptions));
 app.use(json());

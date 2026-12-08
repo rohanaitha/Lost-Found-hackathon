@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 import { BACKEND_ROOT, ENV_PATH } from "../config/env.js";
+import { createCorsOptions, getAllowedOrigins } from "../config/cors.js";
 import {
   _resetFirebaseStateForTests,
   initFirebaseAdmin,
@@ -457,4 +458,21 @@ test("env.js and firebase.js do not throw ERR_INVALID_ARG_TYPE when import.meta.
     });
     assert.ok(out.includes("CJS_OK:"), `Expected CJS simulation to succeed for ${relPath}`);
   }
+});
+
+test("CORS allowlist includes deployed Vercel frontend and optional FRONTEND_URL overrides", () => {
+  const defaults = getAllowedOrigins({});
+  assert.ok(defaults.includes("https://lost-found-hackathon.vercel.app"));
+  assert.ok(defaults.includes("https://lost-found-one-omega.vercel.app"));
+  assert.ok(defaults.includes("http://localhost:5173"));
+
+  const opts = createCorsOptions({
+    FRONTEND_URL: "https://custom-app.example.com, https://lost-found-hackathon.vercel.app",
+  });
+  assert.equal(opts.credentials, true);
+  assert.ok(opts.origin.includes("https://custom-app.example.com"));
+  assert.equal(
+    opts.origin.filter((o) => o === "https://lost-found-hackathon.vercel.app").length,
+    1
+  );
 });
