@@ -3,7 +3,10 @@ import express from "express";
 import cors from "cors";
 import UserRoute from "../routes/UserRoute.js";
 import { initFirebaseAdmin } from "../config/firebase.js";
-import { connectMongoWithRetry } from "../config/mongo.js";
+import {
+  createMongoReadyMiddleware,
+  ensureMongoConnected,
+} from "../config/mongo.js";
 
 const app = express();
 
@@ -20,8 +23,9 @@ app.use(cors({
 app.use(express.json());
 
 initFirebaseAdmin();
-connectMongoWithRetry();
+ensureMongoConnected();
 
+app.use(createMongoReadyMiddleware({ reconnectOnRequest: true }));
 app.use("/", UserRoute);
 
 export default app;

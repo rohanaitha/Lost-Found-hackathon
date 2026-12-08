@@ -16,6 +16,8 @@ import {
 import {
   _resetMongoStatusForTests,
   connectMongoWithRetry,
+  createMongoReadyMiddleware,
+  ensureMongoConnected,
   getMongoStatus,
   sanitizeMongoError,
 } from "../config/mongo.js";
@@ -264,7 +266,7 @@ test("connectMongoWithRetry uses bounded exponential backoff and succeeds on ret
         throw e;
       }
     },
-    sleepFn: async () => {},
+    sleepFn: async () => { },
   });
   assert.equal(retryOk.connected, true);
   assert.equal(retryOk.attempts, 2);
@@ -322,4 +324,112 @@ test("HealthController preserves response structure and never leaks MONGO_URI", 
     if (prevJson !== undefined) process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevJson;
     _resetFirebaseStateForTests();
   }
+});
+
+test("connectMongoWithRetry fails fast on AUTH_FAILED and ensureMongoConnected deduplicates concurrent calls", async () => {
+  _resetMongoStatusForTests();
+
+  let authCalls = 0;
+  const authDelays = [];
+  const authRes = await connectMongoWithRetry({
+    uri: "mongodb://mock-host/db",
+    maxRetries: 3,
+    baseDelayMs: 50,
+    connectFn: async () => {
+      authCalls++;
+      const err = new Error("bad auth : authentication failed");
+      err.code = 8000;
+      throw err;
+    },
+    sleepFn: async (ms) => {
+      authDelays.push(ms);
+    },
+  });
+
+  assert.equal(authRes.connected, false);
+  assert.equal(authRes.errorCode, "AUTH_FAILED");
+  assert.equal(authCalls, 1);
+  assert.deepEqual(authDelays, []);
+  assert.equal(getMongoStatus().retrying, false);
+
+  // Single-flight deduplication via ensureMongoConnected + middleware
+  _resetMongoStatusForTests();
+  let ready = 0;
+  let connectCount = 0;
+  let releaseConnect;
+  const pendingConnect = new Promise((resolve) => {
+    releaseConnect = resolve;
+  });
+
+  const p1 = ensureMongoConnected({
+    uri: "mongodb://mock-host/db",
+    connectFn: async () => {
+      connectCount++;
+      await pendingConnect;
+      ready = 1;
+    },
+  });
+  const p2 = ensureMongoConnected({
+    uri: "mongodb://mock-host/db",
+    connectFn: async () => {
+      connectCount++;
+    },
+  });
+
+  const mw = createMongoReadyMiddleware({
+    getReadyState: () => ready,
+  });
+
+  let nextCalled = false;
+  const routePromise = mw(
+    { method: "POST", path: "/login" },
+    {
+      status() {
+        throw new Error("Should not return 503 when in-flight connection succeeds");
+      },
+    },
+    () => {
+      nextCalled = true;
+    }
+  );
+
+  releaseConnect();
+  const [r1, r2] = await Promise.all([p1, p2, routePromise]);
+  assert.equal(connectCount, 1);
+  assert.equal(r1.connected, true);
+  assert.equal(r2.connected, true);
+  assert.equal(nextCalled, true);
+
+  // Fail fast with 503 when disconnected (avoids 10s Mongoose buffering timeout)
+  _resetMongoStatusForTests();
+  let healthNext = false;
+  await mw({ method: "GET", path: "/health" }, {}, () => {
+    healthNext = true;
+  });
+  assert.equal(healthNext, true);
+
+  const failMw = createMongoReadyMiddleware({
+    getReadyState: () => 0,
+  });
+  const failRes = {
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  };
+  let failNext = false;
+  await failMw({ method: "POST", path: "/login" }, failRes, () => {
+    failNext = true;
+  });
+  assert.equal(failNext, false);
+  assert.equal(failRes.statusCode, 503);
+  assert.ok(failRes.body.msg);
+
+  _resetMongoStatusForTests();
 });

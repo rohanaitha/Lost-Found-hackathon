@@ -2,7 +2,10 @@ import "./config/env.js";
 import express, { json } from "express";
 import UserRoute from "./routes/UserRoute.js";
 import { initFirebaseAdmin } from "./config/firebase.js";
-import { connectMongoWithRetry } from "./config/mongo.js";
+import {
+  createMongoReadyMiddleware,
+  ensureMongoConnected,
+} from "./config/mongo.js";
 import cors from "cors";
 import { createServer } from "http"; // for socket.io
 import { Server } from "socket.io"; // socket.io server
@@ -50,12 +53,15 @@ setSocketServer(io);
 attachSocketHandlers(io);
 
 // MongoDB connection (non-blocking bounded retry so Express remains available)
-connectMongoWithRetry();
+ensureMongoConnected();
 
 // Add Socket.IO route to verify it's working
 app.get("/socket.io/", (req, res) => {
   res.send("Socket.IO endpoint is running");
 });
+
+// Ensure MongoDB connection is ready (or fail fast with 503) before DB routes
+app.use(createMongoReadyMiddleware());
 
 // Existing routes
 app.use("/", UserRoute);

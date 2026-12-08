@@ -99,7 +99,10 @@ export function getMongoStatus() {
   };
 }
 
+let inFlightConnection = null;
+
 export function _resetMongoStatusForTests() {
+  inFlightConnection = null;
   mongoState = {
     attempts: 0,
     maxAttempts: DEFAULT_MAX_RETRIES + 1,
@@ -158,6 +161,12 @@ export async function connectMongoWithRetry({
         `MongoDB connection attempt ${attempt}/${maxRetries + 1} failed (${safe.code}): ${safe.message}`
       );
 
+      // Authentication errors will not resolve with short backoff retries.
+      if (safe.code === SAFE_ERROR_CODES.AUTH_FAILED) {
+        mongoState.retrying = false;
+        break;
+      }
+
       if (attempt <= maxRetries) {
         mongoState.retrying = true;
         const delay = baseDelayMs * Math.pow(2, attempt - 1);
@@ -173,5 +182,63 @@ export async function connectMongoWithRetry({
     attempts: mongoState.attempts,
     errorCode: mongoState.lastErrorCode,
     error: mongoState.lastError,
+  };
+}
+
+/**
+ * Single-flight connection helper so concurrent startup/serverless requests
+ * share one in-flight connection attempt and avoid Mongoose buffering timeouts.
+ */
+export async function ensureMongoConnected(options = {}) {
+  if (mongoose.connection.readyState === 1) {
+    return { connected: true, attempts: mongoState.attempts };
+  }
+  if (inFlightConnection) {
+    return inFlightConnection;
+  }
+
+  inFlightConnection = connectMongoWithRetry(options).finally(() => {
+    inFlightConnection = null;
+  });
+  return inFlightConnection;
+}
+
+/**
+ * Express middleware that waits for any active MongoDB connection attempt and
+ * fails fast with 503 instead of letting Mongoose queries buffer for 10s.
+ */
+export function createMongoReadyMiddleware({
+  reconnectOnRequest = false,
+  getReadyState = () => mongoose.connection.readyState,
+  ensureConnectedFn = ensureMongoConnected,
+} = {}) {
+  return async (req, res, next) => {
+    if (
+      req.method === "OPTIONS" ||
+      req.path === "/health" ||
+      req.path === "/socket.io" ||
+      req.path === "/socket.io/"
+    ) {
+      return next();
+    }
+
+    if (getReadyState() === 1) {
+      return next();
+    }
+
+    if (inFlightConnection || reconnectOnRequest) {
+      await ensureConnectedFn(
+        inFlightConnection ? undefined : { maxRetries: 0 }
+      );
+    }
+
+    if (getReadyState() === 1) {
+      return next();
+    }
+
+    return res.status(503).json({
+      msg: "Database unavailable. Please try again shortly.",
+      errorCode: mongoState.lastErrorCode || SAFE_ERROR_CODES.MONGO_CONNECTION_FAILED,
+    });
   };
 }

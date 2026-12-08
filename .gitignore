@@ -20,3 +20,7 @@ npm-debug.log*
 .vscode/
 .idea/
 /backend/secrets/
+
+# Local Netlify & Claude skill folders
+.netlify
+.claude/
